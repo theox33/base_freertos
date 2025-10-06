@@ -1,0 +1,18 @@
+{
+    "configurations": [
+        {
+            "name": "Mac",
+            "includePath": [
+                "${workspaceFolder}/**",
+                "/Users/elouanlerissel/Documents/Ubuntu24.04_share/Cours/S9/RTOS/trampoline/machines/cortex-m/armv7em/stm32f407/**",
+                "/Users/elouanlerissel/Documents/Ubuntu24.04_share/Cours/S9/RTOS/trampoline/os/**"
+            ],
+            "defines": [],
+            "compilerPath": "/usr/bin/clang",
+            "cStandard": "c17",
+            "cppStandard": "c++14",
+            "intelliSenseMode": "macos-clang-arm64"
+        }
+    ],
+    "version": 4
+}
