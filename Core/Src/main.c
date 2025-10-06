@@ -2,16 +2,51 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "gpio.h"
-#include "semphr.h"
 
-TaskHandle_t blinkTaskHandle = NULL;
-SemaphoreHandle_t xBlinkSemaphore = NULL;
+// ================================================================
+// DEMONSTRATION ORDONNANCEMENT FREERTOS - CHENILLARD 4 LEDS
+// ================================================================
 
-volatile int blinkEnabled_flag = 1;
+/*
+INSTRUCTIONS D'UTILISATION :
 
-// ----------------------------------------------------------------
-// Prototype
-void BlinkTask(void *pvParameters);
+1. AVEC TIME SLICING (Round-Robin) :
+   Dans FreeRTOSConfig.h, configurez :
+   #define configUSE_TIME_SLICING    1
+   
+   RÉSULTAT : Les 4 LEDs s'allument en séquence automatiquement
+   Le scheduler commute toutes les 1ms entre les tâches de même priorité
+
+2. SANS TIME SLICING (Coopératif) :
+   Dans FreeRTOSConfig.h, configurez :
+   #define configUSE_TIME_SLICING    0
+   
+   RÉSULTAT : Les 4 LEDs s'allument en séquence grâce aux taskYIELD()
+   Sans les taskYIELD() : Une seule LED monopoliserait le CPU !
+
+EXPÉRIENCE RECOMMANDÉE :
+- Testez les deux configurations pour observer la différence
+- Commentez les #if (configUSE_TIME_SLICING == 0) pour voir l'effet
+  sans taskYIELD() en mode coopératif
+*/
+
+// Handles des tâches
+TaskHandle_t led1TaskHandle = NULL;
+TaskHandle_t led2TaskHandle = NULL;
+TaskHandle_t led3TaskHandle = NULL;
+TaskHandle_t led4TaskHandle = NULL;
+
+// Compteurs pour observer l'ordonnancement
+volatile uint32_t task1_counter = 0;
+volatile uint32_t task2_counter = 0;
+volatile uint32_t task3_counter = 0;
+volatile uint32_t task4_counter = 0;
+
+// Prototypes
+void Led1Task(void *pvParameters);
+void Led2Task(void *pvParameters);
+void Led3Task(void *pvParameters);
+void Led4Task(void *pvParameters);
 void SystemClock_Config(void);
 
 int main(void)
@@ -19,64 +54,136 @@ int main(void)
     HAL_Init();
     SystemClock_Config();
     MX_GPIO_Init();
-    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_14, GPIO_PIN_SET);
-    // Création de la tâche clignotante
-    xTaskCreate(
-        BlinkTask,            // Fonction de la tâche
-        "Blink",              // Nom
-        128,                  // Taille de pile
-        NULL,                 // Paramètre
-        tskIDLE_PRIORITY + 1, // Priorité
-        &blinkTaskHandle      // Handle
-    );
+    
+    // LEDs initialement éteintes (PD12, PD13, PD14, PD15)
+    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_12 | GPIO_PIN_13 | GPIO_PIN_14 | GPIO_PIN_15, GPIO_PIN_RESET);
+    
+    // Création des 4 tâches de chenillard avec la MÊME PRIORITÉ
+    // C'est ici que la politique d'ordonnancement de FreeRTOS entre en jeu !
+    xTaskCreate(Led1Task, "LED1", 256, NULL, tskIDLE_PRIORITY + 2, &led1TaskHandle);
+    xTaskCreate(Led2Task, "LED2", 256, NULL, tskIDLE_PRIORITY + 2, &led2TaskHandle);
+    xTaskCreate(Led3Task, "LED3", 256, NULL, tskIDLE_PRIORITY + 2, &led3TaskHandle);
+    xTaskCreate(Led4Task, "LED4", 256, NULL, tskIDLE_PRIORITY + 2, &led4TaskHandle);
 
-    xBlinkSemaphore = xSemaphoreCreateBinary();
-
-    // Lancement du scheduler
+    // Démarrage du scheduler FreeRTOS
     vTaskStartScheduler();
 
-    // On ne revient jamais ici
+    // Ne devrait jamais arriver ici
     while (1) { }
 }
 
-// ----------------------------------------------------------------
-// Tâche périodique : clignotement LED
-void BlinkTask(void *pvParameters)
+// ================================================================
+// TÂCHES DE CHENILLARD - MÊME PRIORITÉ
+// ================================================================
+
+// Tâche LED 1 (PD12) - Rouge
+void Led1Task(void *pvParameters)
 {
-    TickType_t xLastWakeTime = xTaskGetTickCount();
-    const TickType_t xFrequency = pdMS_TO_TICKS(500); // 500 ms
+    uint32_t cycle = 0;
+    
     for (;;)
     {
-        if(blinkEnabled_flag)
-        {
-          HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_12);  // Toggle LED
-          vTaskDelayUntil(&xLastWakeTime, xFrequency); // Attente périodique
-        }
-        else
-        {
-          xSemaphoreTake(xBlinkSemaphore, portMAX_DELAY);
-          // Réinitialise la référence temporelle après réveil
-          xLastWakeTime = xTaskGetTickCount();
+        // Cycle de chenillard : LED1 active sur cycle 0
+        if ((cycle % 4) == 0) {
+            HAL_GPIO_WritePin(GPIOD, GPIO_PIN_12, GPIO_PIN_SET);
+        } else {
+            HAL_GPIO_WritePin(GPIOD, GPIO_PIN_12, GPIO_PIN_RESET);
         }
         
+        // Boucle de charge CPU (observable mais pas excessive)
+        for (volatile uint32_t i = 0; i < 500000; i++) {
+            task1_counter++;
+        }
+        
+        cycle++;
+        
+        // Selon configUSE_TIME_SLICING dans FreeRTOSConfig.h :
+        // Si = 1 (Round-Robin) : Commutation automatique par le scheduler
+        // Si = 0 (Coopératif) : DOIT faire taskYIELD() pour laisser la main
+        #if (configUSE_TIME_SLICING == 0)
+            taskYIELD();  // Nécessaire en mode coopératif
+        #endif
     }
 }
 
-// ----------------------------------------------------------------
-// Callback d’interruption bouton
-void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
+// Tâche LED 2 (PD13) - Orange  
+void Led2Task(void *pvParameters)
 {
-    BaseType_t xHigherPriorityTaskWoken = pdFALSE;
-    if (GPIO_Pin == GPIO_PIN_0)
+    uint32_t cycle = 0;
+    
+    for (;;)
     {
-        HAL_GPIO_TogglePin(GPIOD, GPIO_PIN_13);
-        blinkEnabled_flag = !blinkEnabled_flag;
-
-        if (blinkEnabled_flag)
-        {
-          // Donne le sémaphore pour réveiller la tâche
-          xSemaphoreGiveFromISR(xBlinkSemaphore, &xHigherPriorityTaskWoken);
+        // Cycle de chenillard : LED2 active sur cycle 1
+        if ((cycle % 4) == 1) {
+            HAL_GPIO_WritePin(GPIOD, GPIO_PIN_13, GPIO_PIN_SET);
+        } else {
+            HAL_GPIO_WritePin(GPIOD, GPIO_PIN_13, GPIO_PIN_RESET);
         }
+        
+        // Boucle de charge CPU
+        for (volatile uint32_t i = 0; i < 500000; i++) {
+            task2_counter++;
+        }
+        
+        cycle++;
+        
+        #if (configUSE_TIME_SLICING == 0)
+            taskYIELD();
+        #endif
+    }
+}
+
+// Tâche LED 3 (PD14) - Verte
+void Led3Task(void *pvParameters)
+{
+    uint32_t cycle = 0;
+    
+    for (;;)
+    {
+        // Cycle de chenillard : LED3 active sur cycle 2
+        if ((cycle % 4) == 2) {
+            HAL_GPIO_WritePin(GPIOD, GPIO_PIN_14, GPIO_PIN_SET);
+        } else {
+            HAL_GPIO_WritePin(GPIOD, GPIO_PIN_14, GPIO_PIN_RESET);
+        }
+        
+        // Boucle de charge CPU
+        for (volatile uint32_t i = 0; i < 500000; i++) {
+            task3_counter++;
+        }
+        
+        cycle++;
+        
+        #if (configUSE_TIME_SLICING == 0)
+            taskYIELD();
+        #endif
+    }
+}
+
+// Tâche LED 4 (PD15) - Bleue
+void Led4Task(void *pvParameters)
+{
+    uint32_t cycle = 0;
+    
+    for (;;)
+    {
+        // Cycle de chenillard : LED4 active sur cycle 3
+        if ((cycle % 4) == 3) {
+            HAL_GPIO_WritePin(GPIOD, GPIO_PIN_15, GPIO_PIN_SET);
+        } else {
+            HAL_GPIO_WritePin(GPIOD, GPIO_PIN_15, GPIO_PIN_RESET);
+        }
+        
+        // Boucle de charge CPU
+        for (volatile uint32_t i = 0; i < 500000; i++) {
+            task4_counter++;
+        }
+        
+        cycle++;
+        
+        #if (configUSE_TIME_SLICING == 0)
+            taskYIELD();
+        #endif
     }
 }
 
@@ -124,10 +231,6 @@ void SystemClock_Config(void)
     Error_Handler();
   }
 }
-
-/* USER CODE BEGIN 4 */
-
-/* USER CODE END 4 */
 
 /**
   * @brief  Period elapsed callback in non blocking mode

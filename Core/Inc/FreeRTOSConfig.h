@@ -164,6 +164,24 @@ standard names. */
 
 /* USER CODE BEGIN Defines */
 /* Section where parameter definitions can be added (for instance, to override default ones in FreeRTOS.h) */
+
+/* ================================================================
+ * CONFIGURATION ORDONNANCEMENT FREERTOS
+ * ================================================================
+ * configUSE_TIME_SLICING contrôle la politique d'ordonnancement :
+ * 
+ * configUSE_TIME_SLICING = 1 (Round-Robin) :
+ *   - Le scheduler commute automatiquement entre les tâches de même priorité
+ *   - Commutation toutes les configTICK_RATE_HZ (ici toutes les 6ms)
+ *   - Idéal pour partager équitablement le CPU
+ *
+ * configUSE_TIME_SLICING = 0 (Coopératif) :
+ *   - Les tâches doivent volontairement céder le CPU avec taskYIELD()
+ *   - Sans taskYIELD(), une tâche monopolise le CPU
+ *   - Plus prévisible mais nécessite une programmation disciplinée
+ */
+#define configUSE_TIME_SLICING    1    // Changez à 0 pour tester le mode coopératif
+
 /* USER CODE END Defines */
 
 #endif /* FREERTOS_CONFIG_H */
